@@ -6,6 +6,8 @@ minimumReleaseAge: 2880
 
 minimumReleaseAgeExclude:
   - '@simbo/*'
+  - css-reset-and-normalize
+  - path-slashes
 
 # Sass uses the prebuilt watcher; this optional source-build hook is unnecessary.
 allowBuilds:

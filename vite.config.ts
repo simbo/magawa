@@ -8,11 +8,6 @@ import { defineConfig, type UserConfig } from 'vite';
 
 import packageJson from './package.json' with { type: 'json' };
 
-/**
- * Primitive template variables also exposed as compile-time app constants.
- */
-type Locals = Record<string, string | boolean | number>;
-
 // https://vitejs.dev/config/
 
 /**
@@ -22,6 +17,11 @@ export default defineConfig(({ command }) => {
   const mode = command === 'build' ? 'production' : 'development';
 
   const port = 1234;
+
+  /**
+   * Primitive template variables also exposed as compile-time app constants.
+   */
+  type Locals = Record<string, string | boolean | number>;
 
   const locals: Locals = {
     APP_IS_PROD: mode === 'production',

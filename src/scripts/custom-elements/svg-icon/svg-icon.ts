@@ -41,7 +41,6 @@ export class SvgIcon extends HTMLElement {
       return;
     }
     void this.getIcon(iconName).then(svg => {
-      // eslint-disable-next-line unicorn/no-unsafe-dom-html -- Markup comes only from bundled local SVG modules.
       this.innerHTML = svg;
     });
   }

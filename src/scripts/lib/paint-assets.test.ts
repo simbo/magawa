@@ -29,6 +29,19 @@ test('preloads both resources and retrieves cached assets', async () => {
   expect(() => getPaintAsset('missing' as typeof PaintResourceName.Boom)).toThrow('not found');
 });
 
+test('resolves asset URLs against the document base URL', async () => {
+  const base = globalThis.document.createElement('base');
+  base.href = 'https://example.com/magawa/';
+  globalThis.document.head.append(base);
+  const sources = images();
+  try {
+    await import('./paint-assets');
+  } finally {
+    base.remove();
+  }
+  expect(sources).toEqual(['https://example.com/magawa/icons/boom.png', 'https://example.com/magawa/icons/flag.png']);
+});
+
 test('rejects module loading when an image fails', async () => {
   images(true);
   await expect(import('./paint-assets')).rejects.toThrow('Failed to load image');
