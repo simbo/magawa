@@ -1,3 +1,9 @@
+# Builds the release tag v<version>, publishes a complete GitHub release with
+# the zipped app, its checksum, and the changelog section as notes, and deploys
+# the app to the gh-pages branch. Release and deployment use the app token:
+# only the app may push to gh-pages. Runs for every release tag; a manual run
+# publishes the given version again, for example to roll back the pages.
+
 name: Publish 🚛
 
 on:
@@ -17,7 +23,7 @@ run-name: >
       '{0} {1}',
       github.workflow,
       github.event_name == 'workflow_dispatch'
-        && format('v{0}', github.event.inputs.version)
+        && format('v{0}', inputs.version)
         || github.ref_name
     )
   }}
@@ -26,54 +32,40 @@ concurrency:
   cancel-in-progress: false
   group: ${{ github.workflow }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: read
     steps:
       - name: 🧾 Prepare Publish Params
         id: params
-        uses: actions/github-script@v9
         env:
-          EVENT_NAME: ${{ github.event_name || '' }}
-          REF_NAME: ${{ github.ref_name || '' }}
-          VERSION: ${{ github.event.inputs.version || '' }}
-        with:
-          script: |
-            const eventName = process.env.EVENT_NAME.trim();
+          RAW_VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
 
-            let version;
+          # A tag push passes v<version>, a manual run <version>.
+          version="${RAW_VERSION#v}"
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error title=Invalid Release Version::Expected a stable version in MAJOR.MINOR.PATCH format."
+            exit 1
+          fi
 
-            switch (eventName) {
-              case 'workflow_dispatch':
-                version = process.env.VERSION.trim();
-                break;
-              case 'push':
-                const ref = process.env.REF_NAME.trim();
-                version = ref.substring(1);
-                break;
-              default:
-                throw new Error(`Unsupported event name: ${eventName}`);
-            }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
 
-            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
-              core.setFailed('Expected a stable version in MAJOR.MINOR.PATCH format.');
-              return;
-            }
-
-            const tag = `v${version}`;
-
-            core.setOutput('version', version);
-            core.setOutput('tag', tag);
-
-      - name: 🛎️ Checkout
+      - name: 🛎️ Checkout Release Tag
         id: checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ steps.params.outputs.tag }}
           persist-credentials: false
-          ref: ${{ steps.params.outputs.tag }}
 
       - name: 🔎 Verify Release Version
         env:
@@ -84,36 +76,28 @@ jobs:
             '.version | select(type == "string" and length > 0)' package.json)
 
           if [[ "$actual" != "$EXPECTED_VERSION" ]]; then
-            echo "::error::Tag version does not match package.json version."
+            echo "::error title=Version Mismatch::Tag version does not match package.json version."
             exit 1
           fi
 
-      - name: 🚚 Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: 🛠️ Setup Node.js
-        uses: actions/setup-node@v7
+      - name: 🚚 Setup pnpm and Node.js
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          cache: pnpm
           node-version-file: .nvmrc
+          cache: true
+          require-lockfile: true
 
-      - name: 📦 Install Dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: 📦 Build
+      - name: 👷 Build
         run: pnpm run build
 
-      - name: 🧾 Get Release Info
-        id: info
+      - name: 📝 Prepare Release Notes
         env:
           VERSION: ${{ steps.params.outputs.version }}
         run: |
           set -euo pipefail
 
-          version="$VERSION"
           changelog="CHANGELOG.md"
           releaseDate=$(TZ="Europe/Berlin" date +%Y-%m-%d\ %H:%M:%S\ %Z)
-          description=""
 
           # Fail if the changelog file does not exist
           if [[ ! -f "$changelog" ]]; then
@@ -122,7 +106,7 @@ jobs:
           fi
 
           # Extract the respective version's section from the changelog and remove leading and trailing whitespace
-          description=$(awk -v ver="## ${version}" '
+          description=$(awk -v ver="## ${VERSION}" '
               $0 == ver { found=1; next }
               found && /^## / { exit }
               found { print }
@@ -132,47 +116,54 @@ jobs:
 
           # Fail if no description is set
           if [[ -z "$description" ]]; then
-            echo "::error title=Missing Changelog Section::Section for ${version} could not be found in changelog: $changelog"
+            echo "::error title=Missing Changelog Section::Section for ${VERSION} could not be found in changelog: $changelog"
             exit 1
           fi
 
-          # Output date and description
-          echo "date=${releaseDate}" >> $GITHUB_OUTPUT
-          {
-            echo "description<<EOF"
-            echo "$description"
-            echo "EOF"
-          } >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/release"
+          printf '_%s_\n\n%s\n' "$releaseDate" "$description" > "$RUNNER_TEMP/release/RELEASE_NOTES.md"
 
       - name: 📦 Create Release Package
-        run: zip -r magawa.zip magawa
+        run: |
+          set -euo pipefail
+          zip -r "$RUNNER_TEMP/release/magawa.zip" magawa
+          (cd "$RUNNER_TEMP/release" && sha256sum magawa.zip > SHA256SUMS)
 
-      - name: 🪪 Retrieve Credentials
-        id: credentials
-        uses: simbo-actions/actions/actions/github-app-credentials@main
+      - name: 🔑 Get App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.SIMBO_GITHUB_APP_ID }}
-          app-private-key: ${{ secrets.SIMBO_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SIMBO_GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SIMBO_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
 
+      - name: 🤖 Get App Bot User
+        id: bot-user
+        uses: simbo-actions/github-app-bot-user@a7538efacc712732fd7ee38ce76cca85ae719439 # v1.0.5
+        with:
+          app-slug: ${{ steps.app-token.outputs.app-slug }}
+
+      # Creates a draft, uploads the assets, and publishes the release only when
+      # it is complete. A re-run after publishing ends without changes.
       - name: 🎁 Create GitHub Release
-        uses: ncipollo/release-action@v1
+        uses: simbo-actions/staged-release@507bde6d6071b3b7a461aef1d75283db07ce027d # v1.0.5
         with:
-          token: ${{ steps.credentials.outputs.token }}
-          tag: v${{ steps.params.outputs.version }}
-          name: v${{ steps.params.outputs.version }}
-          body: |
-            _${{ steps.info.outputs.date }}_
-
-            ${{ steps.info.outputs.description }}
-          artifacts: magawa.zip
-          makeLatest: true
-          skipIfReleaseExists: true
+          token: ${{ steps.app-token.outputs.token }}
+          tag: ${{ steps.params.outputs.tag }}
+          name: ${{ steps.params.outputs.tag }}
+          working-directory: ${{ runner.temp }}/release
+          body-file: RELEASE_NOTES.md
+          assets: |
+            magawa.zip
+            SHA256SUMS
+          make-latest: true
+          if-released: skip
 
       - name: 🚚 Deploy to GitHub Pages
-        uses: JamesIves/github-pages-deploy-action@v4
+        uses: JamesIves/github-pages-deploy-action@fa24774553152dd7873cd16ebd8d959b010c5445 # v4.9.0
         with:
-          token: ${{ steps.credentials.outputs.token }}
-          git-config-name: ${{ steps.credentials.outputs.name }}
-          git-config-email: ${{ steps.credentials.outputs.email }}
+          token: ${{ steps.app-token.outputs.token }}
+          git-config-name: ${{ steps.bot-user.outputs.name }}
+          git-config-email: ${{ steps.bot-user.outputs.email }}
           folder: magawa
-          commit-message: Release v${{ steps.params.outputs.version }} from ${{ steps.checkout.outputs.commit }}
+          commit-message: Release ${{ steps.params.outputs.tag }} from ${{ steps.checkout.outputs.commit }}

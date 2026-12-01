@@ -1,3 +1,10 @@
+# Builds, tests, and checks every push to main and every pull request. Drafts
+# skip the release check of their base until they are ready.
+# Pull requests must add a changeset, except Dependabot updates of workflows,
+# and their base must have no unreleased changesets. Pushes to main with
+# unreleased changesets dispatch the release workflow for the checked commit;
+# all other pushes to main dispatch the CodeQL workflow.
+
 name: Checks 🧐
 
 on:
@@ -35,29 +42,47 @@ concurrency:
       )
     }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      has-changesets: ${{ steps.has-changesets.outputs.result }}
     steps:
       - name: 🛎️ Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # the parent of a pull request's merge commit is needed to find added changesets
+          fetch-depth: 2
           persist-credentials: false
 
-      - name: 🚚 Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: 🛠️ Setup Node.js
-        uses: actions/setup-node@v7
+      - name: 🚚 Setup pnpm and Node.js
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          cache: pnpm
           node-version-file: .nvmrc
+          cache: true
+          require-lockfile: true
 
-      - name: 📦 Install Dependencies
-        run: pnpm install --frozen-lockfile
+      # A pull request merges only on top of a released main: while the base
+      # still has unreleased changesets, the previous merge is not released
+      # yet, and merging would release both together. The check passes once
+      # the branch is updated after the release commit.
+      - name: 🏷️ Base Must Be Released
+        if: >
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.draft == false
+        run: |
+          set -euo pipefail
+          # HEAD is the merge commit of the pull request, its first parent the base branch
+          unreleased=$(git ls-tree --name-only 'HEAD^1' .changeset/ | grep -E '^\.changeset/.+\.md$' | grep -vxF '.changeset/README.md' || true)
+          if [[ -n "$unreleased" ]]; then
+            echo "::error title=Base Not Released::The base branch has unreleased changesets; update the branch after the release commit."
+            echo "$unreleased"
+            exit 1
+          fi
 
       - name: 👨‍🏫 Checks
         run: pnpm run check
@@ -68,43 +93,91 @@ jobs:
       - name: 👷 Build
         run: pnpm run build
 
-      - name: 📄 Check for Changesets
+      - name: 📄 Check for Unreleased Changesets
         id: has-changesets
+        if: github.event_name == 'push'
         run: |
           set -euo pipefail
-          result=$([[ -d .changeset ]] && find .changeset -type f -name '*.md' ! -name 'README.md' -print -quit | grep -q . && echo true || echo false)
-          echo "result=${result}" >> $GITHUB_OUTPUT
+          result=false
+          if find .changeset -maxdepth 1 -type f -name '*.md' ! -name 'README.md' -print -quit | grep -q .; then
+            result=true
+          fi
+          echo "Unreleased changesets: ${result}"
+          echo "result=${result}" >> "$GITHUB_OUTPUT"
 
-      - name: 👮‍♂️ Pull Requests Must Have Changesets
+      - name: 👮‍♂️ Pull Requests Must Add Changesets
         if: >
           github.event_name == 'pull_request' &&
           github.event.pull_request.draft == false
         env:
-          RESULT: ${{ steps.has-changesets.outputs.result }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
-          if [[ "$RESULT" != "true" ]]; then
-            echo "::error title=Missing Changeset::Pull requests must have changesets."
-            exit 1
+
+          # HEAD is the merge commit of the pull request, its first parent the base branch
+          base='HEAD^1'
+
+          if git diff --name-only --diff-filter=A "$base" HEAD -- '.changeset/*.md' | grep -q .; then
+            echo 'Changeset found.'
+            exit 0
           fi
 
-      - name: 🪪 Retrieve Credentials
-        uses: simbo-actions/actions/actions/github-app-credentials@main
-        id: credentials
-        if: >
-          github.event_name == 'push' &&
-          steps.has-changesets.outputs.result == 'true'
-        with:
-          app-id: ${{ secrets.SIMBO_GITHUB_APP_ID }}
-          app-private-key: ${{ secrets.SIMBO_GITHUB_APP_PRIVATE_KEY }}
+          # Dependabot updates of workflows need no release.
+          if [[ "$PR_AUTHOR" == 'dependabot[bot]' ]] \
+            && ! git diff --name-only "$base" HEAD | grep -qvE '^\.github/workflows/.+'; then
+            echo 'Dependabot pull request changes only workflows; no changeset required.'
+            exit 0
+          fi
 
-      - name: '🎉 Workflow: Release (Event)'
-        uses: peter-evans/repository-dispatch@v4
-        if: >
-          github.event_name == 'push' &&
-          steps.has-changesets.outputs.result == 'true'
-        with:
-          token: ${{ steps.credentials.outputs.token }}
-          event-type: workflow:release
-          client-payload: >-
-            ${{ format('{{ "sha": "{0}" }}', github.sha) }}
+          echo "::error title=Missing Changeset::Pull requests must add changesets."
+          exit 1
+
+  # Commits with unreleased changesets are scanned through their release
+  # commit, which is the next commit on main.
+  dispatch-codeql:
+    needs: checks
+    if: >
+      github.event_name == 'push' &&
+      github.ref_name == 'main' &&
+      needs.checks.outputs.has-changesets == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      # required to dispatch a workflow with GITHUB_TOKEN
+      actions: write
+    steps:
+      - name: '🛡️ Workflow: CodeQL'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          # Passes the checked commit, which CodeQL scans, and names the run
+          # after it: short SHA and the first line of its message.
+          gh workflow run codeql.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            --field sha="$GITHUB_SHA" \
+            --field commit="${GITHUB_SHA:0:7}" \
+            --field subject="${MESSAGE%%$'\n'*}"
+
+  dispatch-release:
+    needs: checks
+    if: >
+      github.event_name == 'push' &&
+      github.ref_name == 'main' &&
+      needs.checks.outputs.has-changesets == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      # required to dispatch a workflow with GITHUB_TOKEN
+      actions: write
+    steps:
+      - name: '🎉 Workflow: Release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          # Passes the checked commit, which the release builds, and names the
+          # run after it: short SHA and the first line of its message.
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            --field sha="$GITHUB_SHA" \
+            --field commit="${GITHUB_SHA:0:7}" \
+            --field subject="${MESSAGE%%$'\n'*}"

@@ -1,0 +1,122 @@
+# Scans the code with CodeQL: pull requests, a weekly run, and every commit on
+# main that has no unreleased changesets. The Checks workflow dispatches it for
+# those commits, so a merge with changesets is scanned through its release
+# commit instead of twice. Manual runs, drafts, and pull requests that change
+# only Markdown files and changesets are skipped.
+
+name: CodeQL 🛡️
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+    # CodeQL does not analyze these files.
+    paths-ignore:
+      - '**/*.md'
+      - '.changeset/**'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full SHA of the checked commit (set by "Checks")'
+        required: false
+        default: ''
+      commit:
+        description: 'Short SHA of the checked commit (set by "Checks")'
+        required: false
+        default: ''
+      subject:
+        description: 'Subject of the checked commit (set by "Checks")'
+        required: false
+        default: ''
+
+run-name: >
+  ${{
+    github.event_name == 'pull_request'
+      && format('{0} PR#{1} "{2}"', github.workflow, github.event.pull_request.number, github.event.pull_request.title)
+      || inputs.commit != ''
+      && format('{0} {1} "{2}"', github.workflow, inputs.commit, inputs.subject)
+      || github.workflow
+  }}
+
+# A new push to a pull request cancels its running scan. Scans of main run one
+# after another, so that the newest commit uploads last; a newer pending scan
+# replaces an older one.
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >
+    ${{
+      format(
+        '{0}--{1}',
+        github.workflow,
+        github.event_name == 'pull_request'
+          && github.event.pull_request.number
+          || 'main'
+      )
+    }}
+
+permissions: {}
+
+jobs:
+  analyze:
+    # Drafts are scanned once they are ready for review. Only the dispatch by
+    # the Checks workflow scans a commit on main; a manual run is skipped. A
+    # re-run keeps the actor of the original run.
+    if: >
+      github.event_name == 'schedule' || (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false
+      ) || (
+        github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        github.actor == 'github-actions[bot]'
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      # read the code
+      contents: read
+      # upload the results to code scanning
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+          - actions
+          - javascript-typescript
+    steps:
+      - name: 🔎 Check the Commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Invalid Commit::Expected the full SHA of the checked commit."
+            exit 1
+          fi
+
+      # Scans the checked commit, not the current main.
+      - name: 🛎️ Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: 🛡️ Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: 🔍 Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          # A dispatch reports the results for the checked commit on main;
+          # other events leave both empty and use their own commit.
+          ref: ${{ inputs.sha && 'refs/heads/main' || '' }}
+          sha: ${{ inputs.sha }}
