@@ -50,7 +50,7 @@
   "dependencies": {
     "@preact/signals": "^2.11.4",
     "array-shuffle": "^4.1.0",
-    "css-reset-and-normalize": "^2.3.6",
+    "css-reset-and-normalize": "^3.1.0",
     "date-fns": "^4.4.0",
     "lz-string": "^1.5.0",
     "path-slashes": "^3.0.0",

@@ -173,8 +173,8 @@ importers:
         specifier: ^4.1.0
         version: 4.1.0
       css-reset-and-normalize:
-        specifier: ^2.3.6
-        version: 2.3.6
+        specifier: ^3.1.0
+        version: 3.1.0
       date-fns:
         specifier: ^4.4.0
         version: 4.4.0
@@ -1634,8 +1634,8 @@ packages:
     engines: {node: '>=22.18.0'}
     hasBin: true
 
-  css-reset-and-normalize@2.3.6:
-    resolution: {integrity: sha512-aJFxaPG2CQLn5YmpO+4bvgJfsJkHS7c2MYVnhKtpQ1VTq799ttT6Ec7M3Nz0GXo8DkNlanTyrI82tbyh0fvdMQ==}
+  css-reset-and-normalize@3.1.0:
+    resolution: {integrity: sha512-tBiNi1n983GLbpRjnu93cmAahLo/3DZUFSKHHl4OErYly9ehl7cqxEV5ZVU2JNysqf6n/vHHqxO9kQfcFy3D0w==}
 
   cssnano@9.9.0:
     resolution: {integrity: sha512-JS914Th2NRk2979JHJvbE3UjPtLmyXtPnr23NNul9BOQwEt9r/A2aM1STrKtKHAPc3XRaUDwMoqkXnjEpgHkAw==}
@@ -4319,7 +4319,7 @@ snapshots:
       semver: 7.8.6
       tinyglobby: 0.2.17
 
-  css-reset-and-normalize@2.3.6: {}
+  css-reset-and-normalize@3.1.0: {}
 
   cssnano@9.9.0(postcss@8.5.34):
     dependencies:

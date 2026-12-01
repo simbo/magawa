@@ -11,7 +11,7 @@ kbd {
   margin: 0 em(0.2em);
   font-size: 0.75em;
   padding: 0 em(0.25em);
-  font-family: vars.$fontSans;
+  font-family: inherit;
   line-height: em(vars.$lineHeight);
   background-color: #e6e8f0;
   background-image:

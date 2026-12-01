@@ -1,24 +1,5 @@
 @use 'sass:math';
 
-$fontSans:
-  #{'-apple-system',
-  'system-ui',
-  'Segoe UI',
-  Helvetica,
-  Arial,
-  sans-serif,
-  'Apple Color Emoji',
-  'Segoe UI Emoji',
-  'Segoe UI Symbol'};
-
-$fontMono:
-  #{SFMono-Regular,
-  Consolas,
-  'Liberation Mono',
-  Menlo,
-  Courier,
-  monospace};
-
 $lineHeight: math.div(20, 14);
 
 $colorBackground: #f8fafc;

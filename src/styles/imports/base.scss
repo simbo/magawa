@@ -5,7 +5,6 @@
 @use 'css-reset-and-normalize/scss/link-reset';
 
 html {
-  font-family: vars.$fontSans;
   font-size: 16px;
 
   @media screen and (min-width: 768px) {
@@ -25,11 +24,6 @@ body {
   background: vars.$colorBackground;
   color: vars.$colorText;
   text-rendering: optimizeLegibility;
-}
-
-pre,
-code {
-  font-family: vars.$fontMono;
 }
 
 button {
