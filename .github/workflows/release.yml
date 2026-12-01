@@ -1,76 +1,98 @@
+# Applies pending changesets, commits the version bump as a signed commit, and
+# creates the annotated tag v<version>. The tag triggers the publish workflow.
+# Dispatched by the checks workflow on main; manual runs are skipped. Releases
+# only the commit that the checks workflow tested: main must still be at it.
+
 name: Release 🏷️
 
 on:
-  repository_dispatch:
-    types:
-      - workflow:release
   workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Full SHA of the checked commit (set by "Checks")'
+        required: false
+        default: ''
+      commit:
+        description: 'Short SHA of the checked commit (set by "Checks")'
+        required: false
+        default: ''
+      subject:
+        description: 'Subject of the checked commit (set by "Checks")'
+        required: false
+        default: ''
 
 run-name: >
   ${{
-    format(
-      '{0} Branch main {1}',
-      github.workflow,
-      github.event_name == 'repository_dispatch' && format('"{0}"', github.event.client_payload.sha) || ''
-    )
+    inputs.commit != ''
+      && format('{0} {1} "{2}"', github.workflow, inputs.commit, inputs.subject)
+      || github.workflow
   }}
 
 concurrency:
   cancel-in-progress: false
   group: ${{ github.workflow }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   release:
+    # Only the dispatch by the checks workflow releases; a manual run is
+    # skipped. A re-run keeps the actor of the original run.
+    if: github.ref == 'refs/heads/main' && github.actor == 'github-actions[bot]'
     runs-on: ubuntu-latest
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: read
     steps:
-      - name: 🪪 Retrieve Credentials
-        id: credentials
-        uses: simbo-actions/actions/actions/github-app-credentials@main
+      - name: 🔑 Get App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.SIMBO_GITHUB_APP_ID }}
-          app-private-key: ${{ secrets.SIMBO_GITHUB_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.SIMBO_GITHUB_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SIMBO_GITHUB_APP_PRIVATE_KEY }}
+          permission-contents: write
 
       - name: 🛎️ Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.credentials.outputs.token }}
           ref: main
+          persist-credentials: false
 
-      - name: 🔎 Verify Checked Commit
-        if: github.event_name == 'repository_dispatch'
+      # Runs only code from main, and only the commit that the checks workflow
+      # tested. If main has moved on, the release fails here, and the run for
+      # the later commit takes over.
+      - name: 🔎 Check the Commit
         env:
-          CHECKED_SHA: ${{ github.event.client_payload.sha }}
+          SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-
-          if [[ "$(git rev-parse HEAD)" != "$CHECKED_SHA" ]]; then
-            echo "::error title=Checked Commit Mismatch::main does not match the checked commit. Release aborted."
+          if [[ ! "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Invalid Commit::Expected the full SHA of the checked commit."
+            exit 1
+          fi
+          head="$(git rev-parse HEAD)"
+          if [[ "$head" != "$SHA" ]]; then
+            echo "::error title=Main Has Moved On::main is at ${head}, not at the checked commit ${SHA}."
             exit 1
           fi
 
-      - name: 🚚 Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: 🛠️ Setup Node.js
-        uses: actions/setup-node@v7
+      - name: 🚚 Setup pnpm and Node.js
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
-          cache: pnpm
           node-version-file: .nvmrc
+          cache: true
+          require-lockfile: true
 
-      - name: 📦 Install Dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: 🔄 Integrate Changesets and Sync Versions
+      - name: 🔄 Integrate Changesets
         run: |
           set -euo pipefail
 
           # Reject empty release runs before changing versions.
-          pnpm exec changeset status --output /tmp/release-plan.json
-          if ! jq --exit-status 'any(.releases[]; .name == "magawa")' /tmp/release-plan.json; then
-            echo "::error::No pending release for magawa."
+          pnpm exec changeset status --output "$RUNNER_TEMP/release-plan.json"
+          if ! jq --exit-status 'any(.releases[]; .name == "magawa")' "$RUNNER_TEMP/release-plan.json"; then
+            echo "::error title=No Pending Release::No pending release for magawa."
             exit 1
           fi
 
@@ -78,7 +100,7 @@ jobs:
           pnpm exec changeset version
 
           # update lockfile
-          pnpm install --no-frozen-lockfile
+          pnpm install --lockfile-only
 
       - name: 🧾 Get Release Version
         id: release-version
@@ -97,11 +119,16 @@ jobs:
           echo "version=$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: 💾 Commit & Push Changes
-        uses: simbo-actions/actions/actions/commit-and-push@main
+      # Fails if main has moved since the checked commit, instead of releasing
+      # unchecked changes. The tag is annotated, with the app as tagger and the
+      # message "Release <tag>", and points to the new commit.
+      - name: 💾 Commit Release and Create Tag
+        uses: simbo-actions/signed-commit@d64dc52aa81b00a3f569df59acce41c106e30011 # v2.0.2
         with:
-          ref: main
-          name: ${{ steps.credentials.outputs.name }}
-          email: ${{ steps.credentials.outputs.email }}
+          token: ${{ steps.app-token.outputs.token }}
+          branch: main
           message: 'ci(release): v${{ steps.release-version.outputs.version }}'
           tags: v${{ steps.release-version.outputs.version }}
+          tag-type: annotated
+          tag-message: 'Release {tag}'
+          sync: false
