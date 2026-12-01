@@ -9,6 +9,11 @@ test('joins API paths and encodes filters without losing the base directory', ()
   expect(apiUrl('health')).toBe('https://example.com/api/health');
 });
 
+test('collapses slashes between path segments and skips empty ones', () => {
+  expect(apiUrl(['/highscores/', '', '/', '//1'])).toBe('https://example.com/api/highscores/1');
+  expect(apiUrl([])).toBe('https://example.com/api/');
+});
+
 test('forwards fetch options and serializes POST payloads', async () => {
   const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true}'));
   expect(await apiPost(apiUrl('result'), { time: 123 })).toEqual({ ok: true });

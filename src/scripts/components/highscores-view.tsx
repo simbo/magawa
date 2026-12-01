@@ -149,9 +149,9 @@ export class HighscoresView extends Component<object, HighscoresViewState> {
   private readonly onChangeOptions = (event: Event): void => {
     event.preventDefault();
     const difficulty =
-      this.difficulties.find(([, value]) => String(value) === this.refSelect.current.value)?.[1] ??
+      this.difficulties.find(([, value]) => String(value) === this.refSelect.current?.value)?.[1] ??
       DEFAULT_GAME_DIFFICULTY;
-    const player = this.refInput.current.value;
+    const player = this.refInput.current?.value ?? '';
     const page = this.state.page;
     this.request(difficulty, page, player);
   };
@@ -163,9 +163,9 @@ export class HighscoresView extends Component<object, HighscoresViewState> {
    */
   private readonly changePage = (page: number): void => {
     const difficulty =
-      this.difficulties.find(([, value]) => String(value) === this.refSelect.current.value)?.[1] ??
+      this.difficulties.find(([, value]) => String(value) === this.refSelect.current?.value)?.[1] ??
       DEFAULT_GAME_DIFFICULTY;
-    const player = this.refInput.current.value;
+    const player = this.refInput.current?.value ?? '';
     this.request(difficulty, page, player);
   };
 

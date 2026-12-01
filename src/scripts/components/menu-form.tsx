@@ -63,7 +63,7 @@ export class MenuForm extends Component<object, MenuFormState> {
    * Focuses the player-name input when the form becomes visible.
    */
   public override componentDidMount(): void {
-    this.refPlayerInput.current.focus();
+    this.refPlayerInput.current?.focus();
   }
 
   /**
@@ -197,7 +197,7 @@ export class MenuForm extends Component<object, MenuFormState> {
     const selectedValue = (event.currentTarget as HTMLSelectElement).value;
     const difficulty: GameDifficulty =
       this.difficulties.find(([, value]) => String(value) === selectedValue)?.[1] ?? GameDifficulty.Medium;
-    const player = this.refPlayerInput.current.value;
+    const player = this.refPlayerInput.current?.value ?? '';
     if (difficulty === GameDifficulty.Custom) {
       this.setState(state => ({ ...state, difficulty, player }));
     } else {

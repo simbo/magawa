@@ -1,14 +1,11 @@
 {
   "$schema": "https://json.schemastore.org/tsconfig",
-  "extends": "@simbo/tsconfig/browser",
+  "extends": "@simbo/tsconfig/vite",
   "include": ["src"],
   "compilerOptions": {
     "declaration": false,
-    "noEmit": true,
     "jsx": "react-jsx",
-    "jsxImportSource": "preact",
-    "target": "ES2022",
-    "types": ["vite/client"]
+    "jsxImportSource": "preact"
   },
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }

@@ -201,5 +201,5 @@ export const gameActions: GameReducers = {
   [GameAction.SetFlagsCount]:
     ({ flagsCount }) =>
     state =>
-      state.status !== GameStatus.Running || typeof flagsCount !== 'number' ? state : { ...state, flagsCount },
+      state.status === GameStatus.Running && typeof flagsCount === 'number' ? { ...state, flagsCount } : state,
 };

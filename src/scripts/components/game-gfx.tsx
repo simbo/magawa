@@ -25,8 +25,12 @@ export class GameGfx extends Component {
    * Creates the board after its canvas element is mounted and connects callbacks to store actions.
    */
   public override componentDidMount(): void {
+    const canvas = this.viewRef.current;
+    if (!canvas) {
+      throw new Error('Game canvas is not mounted');
+    }
     this.board = new GameBoard(
-      this.viewRef.current,
+      canvas,
       this.tileSize,
       this.tilesX,
       this.tilesY,

@@ -51,9 +51,9 @@ interface HighscoreOptions {
  * @returns Entries and pagination metadata.
  */
 export async function getHighscores(options: HighscoreOptions): Promise<HighscoresCollection> {
-  const { difficulty, player, page, perPage, rank } = { perPage: 10, ...options };
+  const { difficulty, player, page = 1, perPage, rank } = { perPage: 10, ...options };
   const pathParams = ['highscores', String(difficulty)];
-  const queryParams: Record<string, string> = { page: String(page ?? 1), perPage: String(perPage) };
+  const queryParams: Record<string, string> = { page: String(page), perPage: String(perPage) };
   if (player) {
     queryParams.player = player;
   }
